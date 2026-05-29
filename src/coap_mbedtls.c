@@ -1264,7 +1264,17 @@ set_ciphersuites(mbedtls_ssl_config *conf, coap_enc_method_t method) {
   }
   switch (method) {
   case COAP_ENC_PSK:
+#if defined(CONFIG_COAP_MBEDTLS_PSK_FORCE_AES_128_CCM_8)
+    {
+      static const int psk_ccm8_ciphers[] = {
+        MBEDTLS_TLS_PSK_WITH_AES_128_CCM_8,
+        0
+      };
+      mbedtls_ssl_conf_ciphersuites(conf, psk_ccm8_ciphers);
+    }
+#else
     mbedtls_ssl_conf_ciphersuites(conf, psk_ciphers);
+#endif /* CONFIG_COAP_MBEDTLS_PSK_FORCE_AES_128_CCM_8 */
     break;
   case COAP_ENC_PKI:
     mbedtls_ssl_conf_ciphersuites(conf, pki_ciphers);
