@@ -54,7 +54,9 @@ typedef void (*coap_method_handler_t)(coap_resource_t *resource,
  * Observe Notifications will be sent non-confirmable by default. RFC 7641
  * Section 4.5
  * https://rfc-editor.org/rfc/rfc7641#section-4.5
- * Libcoap will always send every fifth packet as confirmable.
+ * Libcoap will promote a notification to confirmable after COAP_OBS_MAX_NON
+ * non-confirmable notifications, no more frequently than
+ * COAP_OBS_MIN_CON_INTERVAL seconds.
  */
 #define COAP_RESOURCE_FLAGS_NOTIFY_NON  0x0
 
@@ -175,7 +177,9 @@ typedef void (*coap_method_handler_t)(coap_resource_t *resource,
  *                 If flags does not have COAP_RESOURCE_FLAGS_NOTIFY_CON
  *                 set, then COAP_RESOURCE_FLAGS_NOTIFY_NON is assumed and
  *                 observe notifications will be sent as non-confirmable,
- *                 except that every 5th notification will be confirmable.
+ *                 except that notifications will be promoted to confirmable
+ *                 after COAP_OBS_MAX_NON non-confirmable notifications and no
+ *                 more frequently than COAP_OBS_MIN_CON_INTERVAL seconds.
  *
  *                 If COAP_RESOURCE_FLAGS_NOTIFY_NON_ALWAYS is set,
  *                 observe notifications will always be sent

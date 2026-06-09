@@ -117,12 +117,13 @@ used when creating the resource using *coap_resource_init*(3).
 confirmable, when generally sending non-confirmable, at least every 24 hours
 as per "https://rfc-editor.org/rfc/rfc7641#section-4.5[RFC7641
 4.5. Transmission]".
-Libcoap automatically handles this by sending every fifth (COAP_OBS_MAX_NON)
-response as a confirmable response for detection that the client is still
+Libcoap automatically handles this by promoting a response to confirmable after
+COAP_OBS_MAX_NON non-confirmable responses, no more frequently than
+COAP_OBS_MIN_CON_INTERVAL seconds, for detection that the client is still
 responding unless if COAP_RESOURCE_FLAGS_NOTIFY_NON_ALWAYS is set, which is a
 "https://rfc-editor.org/rfc/rfc7641#section-4.5[RFC7641 4.5. Transmission]"
-violation, where non-confirmable "observe" responses are always sent
-as required by some higher layer protocols.
+violation, where non-confirmable "observe" responses are always sent as
+required by some higher layer protocols.
 
 *Function: coap_resource_notify_observers()*
 

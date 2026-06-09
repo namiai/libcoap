@@ -1097,6 +1097,29 @@ coap_delete_observers(coap_context_t *context, coap_session_t *session) {
   }
 }
 
+static int
+coap_observe_notify_is_con(const coap_resource_t *r,
+                           const coap_subscription_t *obs,
+                           coap_tick_t now) {
+  if (!COAP_PROTO_NOT_RELIABLE(obs->session->proto))
+    return 1;
+  if (r->flags & COAP_RESOURCE_FLAGS_NOTIFY_CON)
+    return 1;
+  if (r->flags & COAP_RESOURCE_FLAGS_NOTIFY_NON_ALWAYS)
+    return 0;
+  if (obs->non_cnt < COAP_OBS_MAX_NON)
+    return 0;
+#if COAP_OBS_MIN_CON_INTERVAL > 0
+  if (obs->last_con != 0 &&
+      now - obs->last_con <
+      COAP_OBS_MIN_CON_INTERVAL * COAP_TICKS_PER_SECOND)
+    return 0;
+#else /* COAP_OBS_MIN_CON_INTERVAL <= 0 */
+  (void)now;
+#endif /* COAP_OBS_MIN_CON_INTERVAL <= 0 */
+  return 1;
+}
+
 static void
 coap_notify_observers(coap_context_t *context, coap_resource_t *r,
                       coap_deleting_resource_t deleting) {
@@ -1108,6 +1131,7 @@ coap_notify_observers(coap_context_t *context, coap_resource_t *r,
   coap_block_b_t block;
   coap_tick_t now;
   coap_session_t *obs_session;
+  int notify_is_con;
 
   coap_lock_check_locked(context);
 
@@ -1124,16 +1148,16 @@ coap_notify_observers(coap_context_t *context, coap_resource_t *r,
         context->observe_pending = 1;
         continue;
       }
+      coap_ticks(&now);
+      notify_is_con = coap_observe_notify_is_con(r, obs, now);
       if (obs->session->con_active >= COAP_NSTART(obs->session) &&
-          ((r->flags & COAP_RESOURCE_FLAGS_NOTIFY_CON) ||
-           (obs->non_cnt >= COAP_OBS_MAX_NON))) {
+          notify_is_con) {
         /* Waiting for the previous unsolicited response to finish */
         r->partiallydirty = 1;
         obs->dirty = 1;
         context->observe_pending = 1;
         continue;
       }
-      coap_ticks(&now);
       if (obs->session->lg_xmit && obs->session->lg_xmit->last_all_sent == 0 &&
           obs->session->lg_xmit->last_obs &&
           (obs->session->lg_xmit->last_obs + 2*COAP_TICKS_PER_SECOND) > now) {
@@ -1171,14 +1195,7 @@ coap_notify_observers(coap_context_t *context, coap_resource_t *r,
 
       obs->pdu->mid = response->mid = coap_new_message_id_lkd(obs->session);
       /* A lot of the reliable code assumes type is CON */
-      if (COAP_PROTO_NOT_RELIABLE(obs->session->proto) &&
-          (r->flags & COAP_RESOURCE_FLAGS_NOTIFY_CON) == 0 &&
-          ((r->flags & COAP_RESOURCE_FLAGS_NOTIFY_NON_ALWAYS) ||
-           obs->non_cnt < COAP_OBS_MAX_NON)) {
-        response->type = COAP_MESSAGE_NON;
-      } else {
-        response->type = COAP_MESSAGE_CON;
-      }
+      response->type = notify_is_con ? COAP_MESSAGE_CON : COAP_MESSAGE_NON;
       switch (deleting) {
       case COAP_NOT_DELETING_RESOURCE:
         /* fill with observer-specific data */
@@ -1255,8 +1272,11 @@ coap_notify_observers(coap_context_t *context, coap_resource_t *r,
         if (response->type == COAP_MESSAGE_CON ||
             (r->flags & COAP_RESOURCE_FLAGS_NOTIFY_NON_ALWAYS)) {
           obs->non_cnt = 0;
+          if (response->type == COAP_MESSAGE_CON)
+            obs->last_con = now;
         } else {
-          obs->non_cnt++;
+          if (obs->non_cnt < 255)
+            obs->non_cnt++;
         }
 
 #if COAP_Q_BLOCK_SUPPORT

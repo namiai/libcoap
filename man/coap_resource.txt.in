@@ -132,7 +132,9 @@ _flags_ can be zero or more of the following definitions or'ed together.
 [horizontal]
 *COAP_RESOURCE_FLAGS_NOTIFY_NON*::
 Set the notification message type to non-confirmable for any trigggered
-"observe" responses with type set to confirmable every 5 packets as required by
+"observe" responses, with responses promoted to confirmable after
+COAP_OBS_MAX_NON non-confirmable packets and no more frequently than
+COAP_OBS_MIN_CON_INTERVAL seconds as required by
 "https://rfc-editor.org/rfc/rfc7641#section-4.5[RFC7641 4.5. Transmission]".
 See *coap_observe*(3). +
 *NOTE:* This flag is ignored if COAP_RESOURCE_FLAGS_NOTIFY_CON is set.

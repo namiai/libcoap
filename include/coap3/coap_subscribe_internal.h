@@ -31,8 +31,8 @@
 
 /**
  * Number of notifications that may be sent non-confirmable before a confirmable
- * message is sent to detect if observers are alive. The maximum allowed value
- * here is @c 255.
+ * message is eligible to be sent to detect if observers are alive. The maximum
+ * allowed value here is @c 255.
  */
 #ifndef COAP_OBS_MAX_NON
 #define COAP_OBS_MAX_NON   5
@@ -40,6 +40,14 @@
 #if COAP_OBS_MAX_NON > 255
 #error COAP_OBS_MAX_NON is too large
 #endif /* COAP_OBS_MAX_NON > 255 */
+
+/**
+ * Minimum number of seconds between confirmable notifications that are promoted
+ * from non-confirmable notifications for observer liveness checks.
+ */
+#ifndef COAP_OBS_MIN_CON_INTERVAL
+#define COAP_OBS_MIN_CON_INTERVAL 5
+#endif /* COAP_OBS_MIN_CON_INTERVAL */
 
 /**
  * Number of different confirmable notifications that may fail (i.e. those
@@ -63,6 +71,7 @@ struct coap_subscription_t {
   uint8_t dirty;    /**< set if the notification temporarily could not be
                      *   sent (in that case, the resource's partially
                      *   dirty flag is set too) */
+  coap_tick_t last_con; /**< last confirmable notify liveness check */
   coap_cache_key_t *cache_key; /** cache_key to identify requester */
   coap_pdu_t *pdu;         /**< PDU to use for additional requests */
 };
