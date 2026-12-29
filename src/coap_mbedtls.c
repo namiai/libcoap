@@ -376,10 +376,25 @@ cert_verify_callback_mbedtls(void *data, mbedtls_x509_crt *crt,
   coap_dtls_pki_t *setup_data = &m_context->setup_data;
   char *cn = NULL;
 
-  if (*flags == 0)
+  if (*flags == 0 && !setup_data->validate_cn_call_back)
     return 0;
 
   cn = get_san_or_cn_from_cert(crt);
+  if (setup_data->validate_cn_call_back) {
+    int ret;
+
+    coap_lock_callback_ret(ret, c_session->context,
+                           setup_data->validate_cn_call_back(cn,
+                                                             crt->raw.p,
+                                                             crt->raw.len,
+                                                             c_session,
+                                                             depth,
+                                                             *flags == 0,
+                                                             setup_data->cn_call_back_arg));
+    if (!ret) {
+      *flags |= MBEDTLS_X509_BADCERT_OTHER;
+    }
+  }
 
   if (*flags & MBEDTLS_X509_BADCERT_EXPIRED) {
     if (setup_data->allow_expired_certs) {
@@ -411,6 +426,18 @@ cert_verify_callback_mbedtls(void *data, mbedtls_x509_crt *crt,
       coap_log_info("   %s: %s: overridden: '%s' depth %d\n",
                     coap_session_str(c_session),
                     "The certificate has a short RSA length", cn ? cn : "?", depth);
+    }
+  }
+  /* Mbed TLS checks client_sni against the certificate, including wildcard
+   * and multiple DNS SANs. Only an explicit opt-out may clear its result. */
+  if (*flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) {
+    if (setup_data->allow_sni_cn_mismatch && c_session->type == COAP_SESSION_TYPE_CLIENT) {
+      *flags &= ~MBEDTLS_X509_BADCERT_CN_MISMATCH;
+      coap_log_info("   %s: %s: overridden: '%s' v '%s' depth %d\n",
+                    coap_session_str(c_session),
+                    "The SNI does not match the returned CN",
+                    setup_data->client_sni ? setup_data->client_sni : "",
+                    cn ? cn : "?", depth);
     }
   }
   if (*flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) {
@@ -472,24 +499,6 @@ cert_verify_callback_mbedtls(void *data, mbedtls_x509_crt *crt,
                   cn ? cn : "?", depth);
   }
 
-  if (*flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) {
-    *flags &= ~MBEDTLS_X509_BADCERT_CN_MISMATCH;
-  }
-  if (setup_data->validate_cn_call_back) {
-    int ret;
-
-    coap_lock_callback_ret(ret, c_session->context,
-                           setup_data->validate_cn_call_back(cn,
-                                                             crt->raw.p,
-                                                             crt->raw.len,
-                                                             c_session,
-                                                             depth,
-                                                             *flags == 0,
-                                                             setup_data->cn_call_back_arg));
-    if (!ret) {
-      *flags |= MBEDTLS_X509_BADCERT_CN_MISMATCH;
-    }
-  }
   if (*flags != 0) {
     char buf[128];
     char *tcp;
@@ -576,7 +585,7 @@ setup_pki_credentials(mbedtls_x509_crt *cacert,
         buffer = mbedtls_malloc(length + 1);
         if (!buffer) {
           coap_log_err("mbedtls_malloc failed\n");
-          return 0;
+          return -1;
         }
         memcpy(buffer, key.key.define.private_key.u_byte, length);
         buffer[length] = '\000';
@@ -677,7 +686,7 @@ setup_pki_credentials(mbedtls_x509_crt *cacert,
         buffer = mbedtls_malloc(length + 1);
         if (!buffer) {
           coap_log_err("mbedtls_malloc failed\n");
-          return 0;
+          return -1;
         }
         memcpy(buffer, key.key.define.public_cert.u_byte, length);
         buffer[length] = '\000';
@@ -733,7 +742,7 @@ setup_pki_credentials(mbedtls_x509_crt *cacert,
     if (ret < 0) {
       coap_log_err("mbedtls_ssl_conf_own_cert returned -0x%x: '%s'\n",
                    -ret, get_error_string(ret));
-      return 0;
+      return -1;
     }
   }
 
@@ -774,7 +783,7 @@ setup_pki_credentials(mbedtls_x509_crt *cacert,
         buffer = mbedtls_malloc(length + 1);
         if (!buffer) {
           coap_log_err("mbedtls_malloc failed\n");
-          return 0;
+          return -1;
         }
         memcpy(buffer, key.key.define.ca.u_byte, length);
         buffer[length] = '\000';
@@ -1024,7 +1033,6 @@ setup_server_ssl_session(coap_session_t *c_session,
   int ret = 0;
   m_context->psk_pki_enabled |= IS_SERVER;
 
-  mbedtls_ssl_cookie_init(&m_env->cookie_ctx);
   if ((ret = mbedtls_ssl_config_defaults(&m_env->conf,
                                          MBEDTLS_SSL_IS_SERVER,
                                          c_session->proto == COAP_PROTO_DTLS ?
@@ -1360,7 +1368,6 @@ setup_client_ssl_session(coap_session_t *c_session,
      * If neither PSK or PKI have been set up, use PKI basics.
      * This works providing COAP_PKI_KEY_PEM has a value of 0.
      */
-    mbedtls_ssl_conf_authmode(&m_env->conf, MBEDTLS_SSL_VERIFY_OPTIONAL);
     ret = setup_pki_credentials(&m_env->cacert, &m_env->public_cert,
                                 &m_env->private_key, m_env, m_context,
                                 c_session, &m_context->setup_data,
@@ -1381,7 +1388,12 @@ setup_client_ssl_session(coap_session_t *c_session,
     }
 #endif /* MBEDTLS_SSL_SRV_C && MBEDTLS_SSL_ALPN */
     if (m_context->setup_data.client_sni) {
-      mbedtls_ssl_set_hostname(&m_env->ssl, m_context->setup_data.client_sni);
+      ret = mbedtls_ssl_set_hostname(&m_env->ssl, m_context->setup_data.client_sni);
+      if (ret != 0) {
+        coap_log_err("mbedtls_ssl_set_hostname returned -0x%x: '%s'\n",
+                     -ret, get_error_string(ret));
+        goto fail;
+      }
     }
 #if defined(MBEDTLS_SSL_PROTO_DTLS)
 #if MBEDTLS_VERSION_NUMBER >= 0x02100100
@@ -1723,6 +1735,7 @@ coap_dtls_new_mbedtls_env(coap_session_t *c_session,
   mbedtls_ctr_drbg_init(&m_env->ctr_drbg);
   mbedtls_ssl_config_init(&m_env->conf);
   mbedtls_entropy_init(&m_env->entropy);
+  mbedtls_ssl_cookie_init(&m_env->cookie_ctx);
 
 #if defined(MBEDTLS_PSA_CRYPTO_C)
   psa_crypto_init();
@@ -1846,6 +1859,7 @@ coap_dtls_new_mbedtls_env(coap_session_t *c_session,
 
 fail:
   if (m_env) {
+    mbedtls_cleanup(m_env);
     mbedtls_free(m_env);
   }
   return NULL;

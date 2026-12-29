@@ -479,7 +479,8 @@ typedef struct coap_dtls_pki_t {
   uint8_t use_cid;                  /* 1 if DTLS Connection ID is to be
                                      *   used (Client only, server always enabled)
                                      *   if supported */
-  uint8_t reserved[2];              /* Reserved - must be set to 0 for
+  uint8_t allow_sni_cn_mismatch:1;  /* Mbed TLS clients only. Default 0 */
+  uint8_t reserved[1];              /* Reserved - must be set to 0 for
                                        future compatibility */
 
   /** CN check callback function
@@ -589,6 +590,11 @@ allow_short_rsa_length settings are all ignored.
 
 *use_cid* Set to 1 if the DTLS Client is to try to used Connection-ID.
 Server is alwys enabled if support available.
+
+*allow_sni_cn_mismatch* Mbed TLS clients verify the server certificate against
+*client_sni* by default when peer verification is enabled. Setting this option
+to 1 allows a name mismatch and is discouraged. A rejection by
+*validate_cn_call_back* still fails verification.
 
 *SECTION: PKI/RPK: coap_dtls_pki_t: Reserved*
 
@@ -1122,6 +1128,7 @@ setup_server_context_pki(const char *public_cert_file,
   dtls_pki.allow_expired_crl       = 1;
   dtls_pki.allow_bad_md_hash       = 0;
   dtls_pki.allow_short_rsa_length  = 0;
+  dtls_pki.allow_sni_cn_mismatch   = 0;
   dtls_pki.is_rpk_not_cert         = 0; /* Set to 1 if RPK */
   dtls_pki.validate_cn_call_back   = verify_cn_callback;
   dtls_pki.cn_call_back_arg        = valid_cn_list;
