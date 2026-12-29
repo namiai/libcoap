@@ -376,10 +376,25 @@ cert_verify_callback_mbedtls(void *data, mbedtls_x509_crt *crt,
   coap_dtls_pki_t *setup_data = &m_context->setup_data;
   char *cn = NULL;
 
-  if (*flags == 0)
+  if (*flags == 0 && !setup_data->validate_cn_call_back)
     return 0;
 
   cn = get_san_or_cn_from_cert(crt);
+  if (setup_data->validate_cn_call_back) {
+    int ret;
+
+    coap_lock_callback_ret(ret, c_session->context,
+                           setup_data->validate_cn_call_back(cn,
+                                                             crt->raw.p,
+                                                             crt->raw.len,
+                                                             c_session,
+                                                             depth,
+                                                             *flags == 0,
+                                                             setup_data->cn_call_back_arg));
+    if (!ret) {
+      *flags |= MBEDTLS_X509_BADCERT_OTHER;
+    }
+  }
 
   if (*flags & MBEDTLS_X509_BADCERT_EXPIRED) {
     if (setup_data->allow_expired_certs) {
@@ -411,6 +426,18 @@ cert_verify_callback_mbedtls(void *data, mbedtls_x509_crt *crt,
       coap_log_info("   %s: %s: overridden: '%s' depth %d\n",
                     coap_session_str(c_session),
                     "The certificate has a short RSA length", cn ? cn : "?", depth);
+    }
+  }
+  /* Mbed TLS checks client_sni against the certificate, including wildcard
+   * and multiple DNS SANs. Only an explicit opt-out may clear its result. */
+  if (*flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) {
+    if (setup_data->allow_sni_cn_mismatch && c_session->type == COAP_SESSION_TYPE_CLIENT) {
+      *flags &= ~MBEDTLS_X509_BADCERT_CN_MISMATCH;
+      coap_log_info("   %s: %s: overridden: '%s' v '%s' depth %d\n",
+                    coap_session_str(c_session),
+                    "The SNI does not match the returned CN",
+                    setup_data->client_sni ? setup_data->client_sni : "",
+                    cn ? cn : "?", depth);
     }
   }
   if (*flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) {
@@ -472,24 +499,6 @@ cert_verify_callback_mbedtls(void *data, mbedtls_x509_crt *crt,
                   cn ? cn : "?", depth);
   }
 
-  if (*flags & MBEDTLS_X509_BADCERT_CN_MISMATCH) {
-    *flags &= ~MBEDTLS_X509_BADCERT_CN_MISMATCH;
-  }
-  if (setup_data->validate_cn_call_back) {
-    int ret;
-
-    coap_lock_callback_ret(ret, c_session->context,
-                           setup_data->validate_cn_call_back(cn,
-                                                             crt->raw.p,
-                                                             crt->raw.len,
-                                                             c_session,
-                                                             depth,
-                                                             *flags == 0,
-                                                             setup_data->cn_call_back_arg));
-    if (!ret) {
-      *flags |= MBEDTLS_X509_BADCERT_CN_MISMATCH;
-    }
-  }
   if (*flags != 0) {
     char buf[128];
     char *tcp;
